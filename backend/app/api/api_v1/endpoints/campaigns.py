@@ -198,6 +198,11 @@ async def run_broadcast_worker(
                 )
                 db.add(log)
 
+                if success:
+                    logger.info(f"[Campaign {campaign_id}] ✅ SENT to {chat_title} ({chat_id})")
+                else:
+                    logger.error(f"[Campaign {campaign_id}] ❌ FAILED for {chat_title} ({chat_id}): {err_msg}")
+
                 campaign.processed_count += 1
                 if success:
                     campaign.success_count += 1

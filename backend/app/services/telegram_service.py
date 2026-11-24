@@ -1,6 +1,7 @@
 import asyncio
 import datetime
 import logging
+import os
 import random
 import re
 from typing import List, Dict, Any, Tuple, Optional
@@ -196,8 +197,14 @@ class TelegramService:
         # Resolve spintax and dynamic variables
         resolved_message = self.render_template(template_text, group_name=group_name)
 
-        # Convert peer_id to int if numeric string
-        target_peer = int(peer_id) if str(peer_id).lstrip('-').isdigit() else peer_id
+        # Resolve peer_id to a Telethon entity so send_message works even with a fresh/restored session.
+        # A bare integer ID only works when the entity is in Telethon's local cache; get_entity() guarantees it.
+        raw_peer = int(peer_id) if str(peer_id).lstrip('-').isdigit() else peer_id
+        try:
+            target_peer = await self.client.get_entity(raw_peer)
+        except Exception as ge:
+            logger.warning(f"get_entity({peer_id}) failed ({ge}), falling back to raw peer id")
+            target_peer = raw_peer
 
         # Human simulation: send typing or uploading media action if enabled
         if simulate_typing and typing_duration > 0:
@@ -310,7 +317,8 @@ class TelegramService:
                     continue
                 return False, resolved_message, f"Connection error: {ce}"
             except Exception as e:
-                return False, resolved_message, str(e)
+                logger.error(f"SEND FAILED for peer={peer_id} group='{group_name}' attempt={attempt+1}: {type(e).__name__}: {e}")
+                return False, resolved_message, f"{type(e).__name__}: {e}"
 
         return False, resolved_message, "Failed to send after retries"
 

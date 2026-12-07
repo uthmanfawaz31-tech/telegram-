@@ -1947,6 +1947,63 @@ function MediaUploader({ mediaPath, mediaUrl, onChange }: MediaUploaderProps) {
 }
 
 /* =========================================================================
+   MESSAGE LENGTH & CAPTION LIMIT INDICATOR
+   ========================================================================= */
+function MessageLengthIndicator({ text, hasMedia }: { text: string; hasMedia: boolean }) {
+    const charCount = text.length;
+    const maxLimit = hasMedia ? 1024 : 4096;
+    const isOverHardMax = charCount > 4096;
+    const isOverCaptionMax = hasMedia && charCount > 1024;
+    const isNearLimit = charCount > maxLimit * 0.85 && charCount <= maxLimit;
+
+    return (
+        <div className="mt-1.5 space-y-1.5">
+            <div className="flex justify-between items-center text-[11px]">
+                <span className={
+                    isOverHardMax || isOverCaptionMax
+                        ? "text-red-400 font-bold"
+                        : isNearLimit
+                        ? "text-amber-400 font-semibold"
+                        : "text-slate-400"
+                }>
+                    {charCount.toLocaleString()} / {maxLimit.toLocaleString()} characters
+                    {hasMedia ? " (Media Caption Limit)" : " (Telegram Max Limit)"}
+                </span>
+                {isOverHardMax ? (
+                    <span className="px-2 py-0.5 rounded bg-red-500/20 border border-red-500/40 text-red-300 text-[10px] font-bold">
+                        EXCEEDS 4,096 MAX
+                    </span>
+                ) : isOverCaptionMax ? (
+                    <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[10px] font-bold">
+                        EXCEEDS 1,024 CAPTION LIMIT
+                    </span>
+                ) : isNearLimit ? (
+                    <span className="text-amber-400 text-[10px] font-medium">Near limit</span>
+                ) : null}
+            </div>
+
+            {isOverHardMax && (
+                <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-[11px] flex items-start space-x-2">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <span>
+                        Your message is <strong>{charCount.toLocaleString()} characters</strong>, which exceeds Telegram&apos;s strict <strong>4,096-character limit</strong>. Please shorten it so broadcasts do not fail.
+                    </span>
+                </div>
+            )}
+
+            {!isOverHardMax && isOverCaptionMax && (
+                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-amber-200 text-[11px] flex items-start space-x-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>
+                        Telegram limits photo/video captions to <strong>1,024 characters</strong> (currently {charCount.toLocaleString()}). Shorten your text to keep it inside the image caption, or it will be sent as an image followed by a separate text message.
+                    </span>
+                </div>
+            )}
+        </div>
+    );
+}
+
+/* =========================================================================
    NEW CAMPAIGN MODAL
    ========================================================================= */
 function NewCampaignModal({
@@ -2170,11 +2227,16 @@ function NewCampaignModal({
                         <textarea
                             placeholder="Type your broadcast message or caption: {Hello|Hi} everyone! Check out our updates."
                             rows={5}
-                            className="w-full bg-slate-900/80 border border-white/10 rounded-xl p-3.5 text-sm text-white focus:outline-none focus:border-blue-500 font-sans resize-none"
+                            className={`w-full bg-slate-900/80 border rounded-xl p-3.5 text-sm text-white focus:outline-none font-sans resize-none ${
+                                message.length > ((mediaUrl || mediaPath) ? 1024 : 4096)
+                                    ? "border-red-500/70 focus:border-red-500"
+                                    : "border-white/10 focus:border-blue-500"
+                            }`}
                             value={message}
                             onChange={(e) => setMessage(e.target.value)}
                             required
                         />
+                        <MessageLengthIndicator text={message} hasMedia={Boolean(mediaUrl || mediaPath)} />
 
                         {/* Tag insertion helpers */}
                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -2526,11 +2588,16 @@ function TemplateEditorModal({
                         <textarea
                             placeholder="e.g. {Hello|Hi|Greetings} members of {group_name}! {Check out|Explore} our latest news {random_emoji}"
                             rows={5}
-                            className="w-full bg-slate-900/80 border border-white/10 rounded-xl p-3.5 text-sm text-white focus:outline-none focus:border-blue-500 font-sans resize-none"
+                            className={`w-full bg-slate-900/80 border rounded-xl p-3.5 text-sm text-white focus:outline-none font-sans resize-none ${
+                                messageText.length > ((mediaUrl || mediaPath) ? 1024 : 4096)
+                                    ? "border-red-500/70 focus:border-red-500"
+                                    : "border-white/10 focus:border-blue-500"
+                            }`}
                             value={messageText}
                             onChange={(e) => setMessageText(e.target.value)}
                             required
                         />
+                        <MessageLengthIndicator text={messageText} hasMedia={Boolean(mediaUrl || mediaPath)} />
 
                         {/* Tag insertion */}
                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
@@ -2976,11 +3043,16 @@ function EditCampaignMessageModal({
                         </div>
                         <textarea
                             rows={6}
-                            className="w-full bg-slate-900/80 border border-white/10 rounded-xl p-3.5 text-sm text-white focus:outline-none focus:border-blue-500 font-sans resize-none"
+                            className={`w-full bg-slate-900/80 border rounded-xl p-3.5 text-sm text-white focus:outline-none font-sans resize-none ${
+                                message.length > ((mediaUrl || mediaPath) ? 1024 : 4096)
+                                    ? "border-red-500/70 focus:border-red-500"
+                                    : "border-white/10 focus:border-blue-500"
+                            }`}
                             value={message}
                             onChange={(e) => setMessage(e.target.value)}
                             required
                         />
+                        <MessageLengthIndicator text={message} hasMedia={Boolean(mediaUrl || mediaPath)} />
 
                         {/* Tag insertion helpers */}
                         <div className="flex flex-wrap items-center gap-1.5 mt-2">

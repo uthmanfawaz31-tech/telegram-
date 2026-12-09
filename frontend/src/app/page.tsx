@@ -6,7 +6,7 @@ import FadeIn from "@/components/FadeIn";
 import { Shield, Zap, TrendingUp, Key, ArrowRight, CheckCircle2, AlertCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://telepro-back.onrender.com/api/v1";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://telepro-back-u4na.onrender.com/api/v1";
 
 export default function Home() {
   const router = useRouter();

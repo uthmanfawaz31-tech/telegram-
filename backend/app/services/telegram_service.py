@@ -281,7 +281,6 @@ class TelegramService:
                     except (errors.ChatSendMediaForbiddenError,
                             errors.ChatSendPhotosForbiddenError,
                             errors.ChatSendVideosForbiddenError,
-                            errors.ChatSendDocsForbiddenError,
                             errors.PhotoInvalidDimensionsError,
                             errors.PhotoCropSizeSmallError,
                             Exception) as media_err:

@@ -390,7 +390,7 @@ export default function Dashboard() {
                             setIsSidebarVisible(false);
                         }}
                     />
-                    <SidebarItem
+                    <NavItem
                         icon={<MessageCircle className="w-4 h-4" />}
                         label="Personal DM"
                         active={activeTab === "Personal DM"}

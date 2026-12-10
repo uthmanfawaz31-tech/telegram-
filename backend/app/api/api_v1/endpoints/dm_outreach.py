@@ -112,14 +112,33 @@ async def scan_group_for_dm_leads(
         await service.connect()
         me = await service.client.get_me()
 
-        # Resolve group/channel entity
+        # Resolve group/channel entity WITHOUT triggering ResolveUsernameRequest rate limits:
+        # 1. Check existing dialogs first (zero FloodWait risk)
         target_ref: Any = link
         if link.lstrip("-").isdigit():
             target_ref = int(link)
         elif "t.me/" in link and not ("t.me/+" in link or "t.me/joinchat/" in link):
             target_ref = link.split("t.me/")[-1].split("/")[0].split("?")[0]
+        elif link.startswith("@"):
+            target_ref = link[1:]
 
-        entity = await service.client.get_entity(target_ref)
+        entity = None
+        target_lower = str(target_ref).lower().lstrip("@")
+        async for d in service.client.iter_dialogs(limit=300):
+            d_username = (getattr(d.entity, "username", None) or "").lower()
+            if str(d.id) == str(target_ref) or (d_username and d_username == target_lower):
+                entity = d.entity
+                break
+
+        if entity is None:
+            try:
+                entity = await service.client.get_entity(target_ref)
+            except errors.FloodWaitError as fwe:
+                raise HTTPException(
+                    status_code=429,
+                    detail=f"Telegram rate-limited username lookup for {fwe.seconds}s. Please join the group/channel in Telegram first and sync groups, then scan again."
+                )
+
         group_title = getattr(entity, "title", None) or getattr(entity, "username", None) or str(link)
 
         # Fetch group/channel admins & creators so we never target them
@@ -233,7 +252,7 @@ async def run_dm_outreach_worker(
             if idx >= batch_size:
                 break
 
-            peer = username if username else user_id
+            peer = user_id if user_id else username
             personalized_text = message_text.replace("{name}", name)
             target_lang = (target.get("lang") or "en").lower()
             if target_lang and target_lang != "en":

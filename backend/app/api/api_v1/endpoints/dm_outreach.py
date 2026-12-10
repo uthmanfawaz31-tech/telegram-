@@ -124,9 +124,16 @@ async def scan_group_for_dm_leads(
 
         entity = None
         target_lower = str(target_ref).lower().lstrip("@")
-        async for d in service.client.iter_dialogs(limit=300):
+        async for d in service.client.iter_dialogs():
             d_username = (getattr(d.entity, "username", None) or "").lower()
-            if str(d.id) == str(target_ref) or (d_username and d_username == target_lower):
+            d_title = (getattr(d, "name", None) or getattr(d.entity, "title", None) or "").lower()
+            d_entity_id = str(getattr(d.entity, "id", ""))
+            if (
+                str(d.id) == str(target_ref)
+                or d_entity_id == str(target_ref).lstrip("-100")
+                or (d_username and d_username == target_lower)
+                or (d_title and d_title == target_lower)
+            ):
                 entity = d.entity
                 break
 

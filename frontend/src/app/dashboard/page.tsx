@@ -4632,6 +4632,7 @@ function IPTVScoutView() {
    ========================================================================= */
 function PersonalDmView() {
     const [groupLink, setGroupLink] = useState("");
+    const [syncedGroups, setSyncedGroups] = useState<any[]>([]);
     const [searchTags, setSearchTags] = useState("");
     const [scanning, setScanning] = useState(false);
     const [scanError, setScanError] = useState("");
@@ -4644,6 +4645,15 @@ function PersonalDmView() {
     const [delaySeconds, setDelaySeconds] = useState(60);
     const [launching, setLaunching] = useState(false);
     const [activeJob, setActiveJob] = useState<any>(null);
+
+    useEffect(() => {
+        fetch(`${API_BASE}/telegram/groups?limit=1500`)
+            .then((r) => (r.ok ? r.json() : []))
+            .then((data) => {
+                if (Array.isArray(data)) setSyncedGroups(data);
+            })
+            .catch(() => {});
+    }, []);
 
     useEffect(() => {
         if (!activeJob || activeJob.status !== "running") return;
@@ -4770,7 +4780,26 @@ function PersonalDmView() {
                     </div>
                 )}
 
-                <form onSubmit={handleScan} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <form onSubmit={handleScan} className="space-y-3">
+                    {syncedGroups.length > 0 && (
+                        <div>
+                            <select
+                                className="w-full bg-slate-900 border border-white/10 rounded-xl px-4 py-2.5 text-xs text-slate-300 focus:outline-none focus:border-blue-500"
+                                value=""
+                                onChange={(e) => {
+                                    if (e.target.value) setGroupLink(e.target.value);
+                                }}
+                            >
+                                <option value="">-- Or pick from your {syncedGroups.length} synced groups/channels (No rate limit) --</option>
+                                {syncedGroups.map((g) => (
+                                    <option key={g.peer_id} value={g.peer_id}>
+                                        {g.title} {g.username ? `(@${g.username})` : ""}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                     <input
                         type="text"
                         placeholder="Group/Channel link (e.g. https://t.me/groupname)"
@@ -4795,6 +4824,7 @@ function PersonalDmView() {
                         <Search className="w-4 h-4" />
                         <span>{scanning ? "Scanning..." : "Scan & Highlight Leads"}</span>
                     </button>
+                    </div>
                 </form>
             </div>
 

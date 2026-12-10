@@ -4715,6 +4715,7 @@ function PersonalDmView() {
                         user_id: t.user_id,
                         username: t.username,
                         name: t.name,
+                        lang: t.detected_lang || "en",
                     })),
                     message_text: dmMessage.trim(),
                     batch_size: 15,
@@ -4837,9 +4838,16 @@ function PersonalDmView() {
                                             <span className="font-bold text-white">
                                                 {lead.name} {lead.username ? <span className="text-blue-400 font-normal">@{lead.username}</span> : null}
                                             </span>
-                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
-                                                Tag: {lead.matched_tag}
-                                            </span>
+                                            <div className="flex items-center space-x-1.5">
+                                                {lead.detected_lang && lead.detected_lang !== "en" && (
+                                                    <span className="px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 text-[10px] font-bold uppercase">
+                                                        {lead.detected_lang}
+                                                    </span>
+                                                )}
+                                                <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
+                                                    Tag: {lead.matched_tag}
+                                                </span>
+                                            </div>
                                         </div>
                                         <p className="text-[11px] text-slate-400 line-clamp-2">&ldquo;{lead.message_snippet}&rdquo;</p>
                                     </div>

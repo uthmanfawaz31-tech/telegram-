@@ -1,6 +1,9 @@
 import asyncio
+import json
 import logging
 import time
+import urllib.parse
+import urllib.request
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -32,6 +35,41 @@ class DmTarget(BaseModel):
     user_id: int
     username: Optional[str] = None
     name: Optional[str] = None
+    lang: Optional[str] = "en"
+
+
+def detect_language(text: str) -> str:
+    """Detect language code (e.g. 'es', 'fr', 'pt', 'ar', 'en') using Google Translate GTX."""
+    try:
+        q = urllib.parse.quote(text[:300])
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q={q}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, list) and len(data) > 2 and isinstance(data[2], str):
+                return data[2].lower()
+    except Exception:
+        pass
+    return "en"
+
+
+def translate_text(text: str, target_lang: str) -> str:
+    """Translate text into target_lang using Google Translate GTX. Falls back to original on error."""
+    if not target_lang or target_lang == "en":
+        return text
+    try:
+        q = urllib.parse.quote(text)
+        url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={urllib.parse.quote(target_lang)}&dt=t&q={q}"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            if isinstance(data, list) and data[0]:
+                translated = "".join(part[0] for part in data[0] if part and part[0])
+                if translated.strip():
+                    return translated.strip()
+    except Exception as e:
+        logger.warning(f"Translation to '{target_lang}' failed, using original text: {e}")
+    return text
 
 
 class DmStartRequest(BaseModel):
@@ -145,10 +183,11 @@ async def scan_group_for_dm_leads(
                 }
 
         # Only keep users who mentioned the tag ONCE (in need, not repeat promoters/experts)
-        filtered_leads = [
-            lead for uid, lead in leads_by_user.items()
-            if tag_hit_counts.get(uid, 0) == 1
-        ]
+        filtered_leads = []
+        for uid, lead in leads_by_user.items():
+            if tag_hit_counts.get(uid, 0) == 1:
+                lead["detected_lang"] = detect_language(lead["message_snippet"])
+                filtered_leads.append(lead)
 
         return {
             "group_title": group_title,
@@ -196,6 +235,9 @@ async def run_dm_outreach_worker(
 
             peer = username if username else user_id
             personalized_text = message_text.replace("{name}", name)
+            target_lang = (target.get("lang") or "en").lower()
+            if target_lang and target_lang != "en":
+                personalized_text = translate_text(personalized_text, target_lang)
 
             try:
                 success, _, err_msg = await service.send_humanized_message(

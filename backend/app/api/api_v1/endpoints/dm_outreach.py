@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
-from telethon import errors
+from telethon import errors, functions
 from telethon.tl.types import User, ChannelParticipantsAdmins
 
 from app.core.db import get_db
@@ -137,13 +137,24 @@ async def scan_group_for_dm_leads(
                 entity = d.entity
                 break
 
+        if entity is None and not str(target_ref).lstrip("-").isdigit():
+            try:
+                search_res = await service.client(functions.contacts.SearchRequest(q=target_lower, limit=10))
+                for ch in getattr(search_res, "chats", []):
+                    ch_user = (getattr(ch, "username", None) or "").lower()
+                    if ch_user == target_lower:
+                        entity = ch
+                        break
+            except Exception as search_err:
+                logger.debug(f"contacts.SearchRequest fallback notice: {search_err}")
+
         if entity is None:
             try:
                 entity = await service.client.get_entity(target_ref)
             except errors.FloodWaitError as fwe:
                 raise HTTPException(
                     status_code=429,
-                    detail=f"Telegram rate-limited username lookup for {fwe.seconds}s. Please join the group/channel in Telegram first and sync groups, then scan again."
+                    detail=f"Telegram rate-limited username lookup for {fwe.seconds}s. Please pick a group from the synced dropdown or wait for the cooldown."
                 )
 
         group_title = getattr(entity, "title", None) or getattr(entity, "username", None) or str(link)
@@ -168,45 +179,45 @@ async def scan_group_for_dm_leads(
             "available now", "free trial available", "reseller panel"
         ]
 
-        async for msg in service.client.iter_messages(entity, limit=max_msgs):
-            scanned_count += 1
-            text = (msg.message or "").strip()
-            if not text:
-                continue
+        for tag in raw_tags:
+            async for msg in service.client.iter_messages(entity, search=tag, limit=250):
+                scanned_count += 1
+                text = (msg.message or "").strip()
+                if not text:
+                    continue
 
-            # Skip replies (usually experts/admins answering someone else's query)
-            if msg.is_reply or msg.reply_to_msg_id:
-                continue
+                # Skip replies (usually experts/admins answering someone else's query)
+                if msg.is_reply or msg.reply_to_msg_id:
+                    continue
 
-            text_lower = text.lower()
+                text_lower = text.lower()
 
-            # Skip promotional/seller messages
-            if any(phrase in text_lower for phrase in seller_phrases):
-                continue
+                # Skip promotional/seller messages
+                if any(phrase in text_lower for phrase in seller_phrases):
+                    continue
 
-            matched_tag = next((tag for tag in raw_tags if tag in text_lower), None)
-            if not matched_tag:
-                continue
+                if tag not in text_lower:
+                    continue
 
-            sender = await msg.get_sender()
-            if not isinstance(sender, User):
-                continue
-            if sender.bot or sender.deleted or (me and sender.id == me.id):
-                continue
-            if sender.id in admin_ids:
-                continue
+                sender = await msg.get_sender()
+                if not isinstance(sender, User):
+                    continue
+                if sender.bot or sender.deleted or (me and sender.id == me.id):
+                    continue
+                if sender.id in admin_ids:
+                    continue
 
-            tag_hit_counts[sender.id] = tag_hit_counts.get(sender.id, 0) + 1
-            if sender.id not in leads_by_user:
-                full_name = f"{sender.first_name or ''} {sender.last_name or ''}".strip() or sender.username or f"User {sender.id}"
-                leads_by_user[sender.id] = {
-                    "user_id": sender.id,
-                    "username": sender.username,
-                    "name": full_name,
-                    "matched_tag": matched_tag,
-                    "message_snippet": text[:180],
-                    "message_date": msg.date.isoformat() if msg.date else None,
-                }
+                tag_hit_counts[sender.id] = tag_hit_counts.get(sender.id, 0) + 1
+                if sender.id not in leads_by_user:
+                    full_name = f"{sender.first_name or ''} {sender.last_name or ''}".strip() or sender.username or f"User {sender.id}"
+                    leads_by_user[sender.id] = {
+                        "user_id": sender.id,
+                        "username": sender.username,
+                        "name": full_name,
+                        "matched_tag": tag,
+                        "message_snippet": text[:180],
+                        "message_date": msg.date.isoformat() if msg.date else None,
+                    }
 
         # Only keep users who mentioned the tag ONCE (in need, not repeat promoters/experts)
         filtered_leads = []

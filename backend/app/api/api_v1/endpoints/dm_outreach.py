@@ -9,7 +9,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from telethon import errors
-from telethon.tl.types import User
+from telethon.tl.types import User, ChannelParticipantsAdmins
 
 from app.core.db import get_db
 from app.models import models
@@ -84,9 +84,25 @@ async def scan_group_for_dm_leads(
         entity = await service.client.get_entity(target_ref)
         group_title = getattr(entity, "title", None) or getattr(entity, "username", None) or str(link)
 
+        # Fetch group/channel admins & creators so we never target them
+        admin_ids = set()
+        try:
+            async for admin in service.client.iter_participants(entity, filter=ChannelParticipantsAdmins):
+                admin_ids.add(admin.id)
+        except Exception as admin_err:
+            logger.debug(f"Could not fetch admin list (normal for some channels): {admin_err}")
+
+        # Track how many times each user posts about the tags (exclude repeat posters/sellers)
+        tag_hit_counts: Dict[int, int] = {}
         leads_by_user: Dict[int, Dict[str, Any]] = {}
         scanned_count = 0
         max_msgs = max(50, min(payload.limit_messages, 1000))
+
+        seller_phrases = [
+            "dm me", "pm me", "contact me", "inbox me", "whatsapp", "wa.link",
+            "t.me/", "we offer", "our service", "price list", "24/7 support",
+            "available now", "free trial available", "reseller panel"
+        ]
 
         async for msg in service.client.iter_messages(entity, limit=max_msgs):
             scanned_count += 1
@@ -94,7 +110,16 @@ async def scan_group_for_dm_leads(
             if not text:
                 continue
 
+            # Skip replies (usually experts/admins answering someone else's query)
+            if msg.is_reply or msg.reply_to_msg_id:
+                continue
+
             text_lower = text.lower()
+
+            # Skip promotional/seller messages
+            if any(phrase in text_lower for phrase in seller_phrases):
+                continue
+
             matched_tag = next((tag for tag in raw_tags if tag in text_lower), None)
             if not matched_tag:
                 continue
@@ -104,7 +129,10 @@ async def scan_group_for_dm_leads(
                 continue
             if sender.bot or sender.deleted or (me and sender.id == me.id):
                 continue
+            if sender.id in admin_ids:
+                continue
 
+            tag_hit_counts[sender.id] = tag_hit_counts.get(sender.id, 0) + 1
             if sender.id not in leads_by_user:
                 full_name = f"{sender.first_name or ''} {sender.last_name or ''}".strip() or sender.username or f"User {sender.id}"
                 leads_by_user[sender.id] = {
@@ -116,11 +144,17 @@ async def scan_group_for_dm_leads(
                     "message_date": msg.date.isoformat() if msg.date else None,
                 }
 
+        # Only keep users who mentioned the tag ONCE (in need, not repeat promoters/experts)
+        filtered_leads = [
+            lead for uid, lead in leads_by_user.items()
+            if tag_hit_counts.get(uid, 0) == 1
+        ]
+
         return {
             "group_title": group_title,
             "scanned_messages": scanned_count,
             "search_tags": raw_tags,
-            "leads": list(leads_by_user.values()),
+            "leads": filtered_leads,
         }
     except Exception as e:
         logger.error(f"DM scan error: {e}")

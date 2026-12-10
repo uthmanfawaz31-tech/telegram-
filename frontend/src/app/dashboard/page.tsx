@@ -390,6 +390,15 @@ export default function Dashboard() {
                             setIsSidebarVisible(false);
                         }}
                     />
+                    <SidebarItem
+                        icon={<MessageCircle className="w-4 h-4" />}
+                        label="Personal DM"
+                        active={activeTab === "Personal DM"}
+                        onClick={() => {
+                            setActiveTab("Personal DM");
+                            setIsSidebarVisible(false);
+                        }}
+                    />
                 </nav>
 
                 <div className="p-4 mt-auto border-t border-white/5">
@@ -444,6 +453,7 @@ export default function Dashboard() {
                                 {activeTab === "Settings" && "Telegram MTProto credentials, delay preferences, and account management."}
                                 {activeTab === "FiverrScout" && "Paste a Fiverr seller profile URL to extract reviewers and highlight those active on Telegram."}
                                 {activeTab === "IPTVScout" && "Scout Telegram groups for IPTV buyer requests, trials, usernames, and message timestamps."}
+                                {activeTab === "Personal DM" && "Scan a group/channel by search tag, highlight leads, and send 15 personal DMs at a go with 1-minute intervals."}
                             </p>
                         </div>
                     </div>
@@ -699,6 +709,7 @@ export default function Dashboard() {
                     )}
                     {activeTab === "FiverrScout" && <FiverrScoutView />}
                     {activeTab === "IPTVScout" && <IPTVScoutView />}
+                    {activeTab === "Personal DM" && <PersonalDmView />}
                 </FadeIn>
 
                 {/* Modals */}
@@ -4609,6 +4620,328 @@ function IPTVScoutView() {
                             })}
                         </div>
                     )}
+                </div>
+            )}
+        </div>
+    );
+}
+
+
+/* =========================================================================
+   PERSONAL DM OUTREACH VIEW (Scan by Tag, 15-at-a-go, 1-min Interval, Block/SpamBot Alert)
+   ========================================================================= */
+function PersonalDmView() {
+    const [groupLink, setGroupLink] = useState("");
+    const [searchTags, setSearchTags] = useState("");
+    const [scanning, setScanning] = useState(false);
+    const [scanError, setScanError] = useState("");
+    const [groupTitle, setGroupTitle] = useState("");
+    const [scannedCount, setScannedCount] = useState(0);
+    const [leads, setLeads] = useState<any[]>([]);
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+
+    const [dmMessage, setDmMessage] = useState("Hi {name}! I saw your message and wanted to reach out personally.");
+    const [delaySeconds, setDelaySeconds] = useState(60);
+    const [launching, setLaunching] = useState(false);
+    const [activeJob, setActiveJob] = useState<any>(null);
+
+    useEffect(() => {
+        if (!activeJob || activeJob.status !== "running") return;
+        const timer = setInterval(async () => {
+            try {
+                const res = await fetch(`${API_BASE}/dm-outreach/status/${activeJob.job_id}`);
+                if (res.ok) {
+                    const data = await res.json();
+                    setActiveJob(data);
+                }
+            } catch (e) {}
+        }, 3000);
+        return () => clearInterval(timer);
+    }, [activeJob]);
+
+    const handleScan = async (e: React.FormEvent) => {
+        e.preventDefault();
+        setScanning(true);
+        setScanError("");
+        try {
+            const res = await fetch(`${API_BASE}/dm-outreach/scan`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    group_link: groupLink.trim(),
+                    search_tags: searchTags.trim(),
+                    limit_messages: 300,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || "Failed to scan group/channel");
+            setGroupTitle(data.group_title || groupLink);
+            setScannedCount(data.scanned_messages || 0);
+            const found = data.leads || [];
+            setLeads(found);
+            // Auto-select first 15 leads at a go
+            setSelectedIds(found.slice(0, 15).map((l: any) => l.user_id));
+        } catch (err: any) {
+            setScanError(err.message);
+        } finally {
+            setScanning(false);
+        }
+    };
+
+    const toggleSelect = (uid: number) => {
+        setSelectedIds((prev) => {
+            if (prev.includes(uid)) return prev.filter((id) => id !== uid);
+            if (prev.length >= 15) return prev; // Cap at 15 at a go
+            return [...prev, uid];
+        });
+    };
+
+    const selectNextBatch = () => {
+        const sentIds = new Set((activeJob?.logs || []).map((l: any) => l.user_id));
+        const remaining = leads.filter((l) => !sentIds.has(l.user_id));
+        setSelectedIds(remaining.slice(0, 15).map((l) => l.user_id));
+    };
+
+    const handleLaunchDm = async () => {
+        const targets = leads.filter((l) => selectedIds.includes(l.user_id)).slice(0, 15);
+        if (targets.length === 0 || !dmMessage.trim()) return;
+        setLaunching(true);
+        try {
+            const res = await fetch(`${API_BASE}/dm-outreach/start`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    targets: targets.map((t) => ({
+                        user_id: t.user_id,
+                        username: t.username,
+                        name: t.name,
+                    })),
+                    message_text: dmMessage.trim(),
+                    batch_size: 15,
+                    delay_seconds: delaySeconds,
+                }),
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || "Failed to start DM outreach");
+            setActiveJob(data);
+        } catch (err: any) {
+            setScanError(err.message);
+        } finally {
+            setLaunching(false);
+        }
+    };
+
+    const handleStopDm = async () => {
+        if (!activeJob) return;
+        try {
+            const res = await fetch(`${API_BASE}/dm-outreach/stop/${activeJob.job_id}`, { method: "POST" });
+            if (res.ok) setActiveJob(await res.json());
+        } catch (e) {}
+    };
+
+    return (
+        <div className="space-y-6">
+            {/* Block / SpamBot Alert Banner */}
+            {(activeJob?.spambot_alert || (activeJob?.blocked_count || 0) > 0) && (
+                <div className="p-4 rounded-2xl bg-red-500/15 border border-red-500/40 text-red-200 space-y-1.5">
+                    <div className="flex items-center space-x-2 font-bold text-red-300 text-sm">
+                        <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+                        <span>Block / SpamBot Restriction Detected!</span>
+                    </div>
+                    <p className="text-xs text-red-200/90">
+                        {activeJob.spambot_alert || "A user blocked you or Telegram restricted DMs. Please reach out to @SpamBot on Telegram to lift the restriction before sending more."}
+                    </p>
+                </div>
+            )}
+
+            {/* Step 1: Group / Channel Lead Scanner */}
+            <div className="blue-glass p-6 rounded-3xl border border-white/10 space-y-4">
+                <div>
+                    <h3 className="text-lg font-bold text-white">1. Scan Group or Channel by Search Tag</h3>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                        Drop a Telegram group/channel link and search tag(s) to highlight users who talked about it.
+                    </p>
+                </div>
+
+                {scanError && (
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-xs">
+                        {scanError}
+                    </div>
+                )}
+
+                <form onSubmit={handleScan} className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <input
+                        type="text"
+                        placeholder="Group/Channel link (e.g. https://t.me/groupname)"
+                        className="bg-slate-900/80 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                        value={groupLink}
+                        onChange={(e) => setGroupLink(e.target.value)}
+                        required
+                    />
+                    <input
+                        type="text"
+                        placeholder="Search tags (e.g. iptv, panel, trial)"
+                        className="bg-slate-900/80 border border-white/10 rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:border-blue-500"
+                        value={searchTags}
+                        onChange={(e) => setSearchTags(e.target.value)}
+                        required
+                    />
+                    <button
+                        type="submit"
+                        disabled={scanning}
+                        className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold rounded-xl px-5 py-3 text-sm flex items-center justify-center space-x-2 transition-all"
+                    >
+                        <Search className="w-4 h-4" />
+                        <span>{scanning ? "Scanning..." : "Scan & Highlight Leads"}</span>
+                    </button>
+                </form>
+            </div>
+
+            {/* Step 2: Highlighted Leads + DM Composer */}
+            {leads.length > 0 && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Highlighted Leads List */}
+                    <div className="blue-glass p-6 rounded-3xl border border-white/10 space-y-4">
+                        <div className="flex justify-between items-center">
+                            <div>
+                                <h3 className="text-base font-bold text-white">
+                                    Highlighted Leads ({leads.length})
+                                </h3>
+                                <p className="text-[11px] text-slate-400">
+                                    From <strong className="text-blue-300">{groupTitle}</strong> ({scannedCount} msgs scanned) • Selected: <strong className="text-emerald-400">{selectedIds.length}/15</strong>
+                                </p>
+                            </div>
+                            <button
+                                type="button"
+                                onClick={selectNextBatch}
+                                className="px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-blue-300 font-semibold"
+                            >
+                                Select Next 15
+                            </button>
+                        </div>
+
+                        <div className="max-h-96 overflow-y-auto space-y-2 pr-1">
+                            {leads.map((lead) => {
+                                const isSelected = selectedIds.includes(lead.user_id);
+                                return (
+                                    <div
+                                        key={lead.user_id}
+                                        onClick={() => toggleSelect(lead.user_id)}
+                                        className={`p-3 rounded-xl border cursor-pointer transition-all space-y-1 ${
+                                            isSelected
+                                                ? "bg-blue-500/15 border-blue-500/50"
+                                                : "bg-slate-900/60 border-white/5 hover:border-white/20"
+                                        }`}
+                                    >
+                                        <div className="flex justify-between items-center text-xs">
+                                            <span className="font-bold text-white">
+                                                {lead.name} {lead.username ? <span className="text-blue-400 font-normal">@{lead.username}</span> : null}
+                                            </span>
+                                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
+                                                Tag: {lead.matched_tag}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 line-clamp-2">&ldquo;{lead.message_snippet}&rdquo;</p>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {/* DM Composer & 15-at-a-go Launcher */}
+                    <div className="blue-glass p-6 rounded-3xl border border-white/10 space-y-4">
+                        <div>
+                            <h3 className="text-base font-bold text-white">2. Personal DM Outreach (15 at a go)</h3>
+                            <p className="text-[11px] text-slate-400">
+                                Sends up to 15 DMs per batch with a 1-minute interval to prevent Telegram restrictions. Use <code className="text-blue-300">{"{name}"}</code> for personalization.
+                            </p>
+                        </div>
+
+                        <textarea
+                            rows={5}
+                            className={`w-full bg-slate-900/80 border rounded-xl p-3.5 text-sm text-white focus:outline-none font-sans resize-none ${
+                                dmMessage.length > 4096 ? "border-red-500/70 focus:border-red-500" : "border-white/10 focus:border-blue-500"
+                            }`}
+                            value={dmMessage}
+                            onChange={(e) => setDmMessage(e.target.value)}
+                        />
+                        <MessageLengthIndicator text={dmMessage} hasMedia={false} />
+
+                        <div className="flex items-center justify-between text-xs text-slate-300 bg-slate-900/60 p-3 rounded-xl border border-white/5">
+                            <span>Interval between DMs:</span>
+                            <select
+                                value={delaySeconds}
+                                onChange={(e) => setDelaySeconds(Number(e.target.value))}
+                                className="bg-slate-800 border border-white/10 rounded-lg px-2.5 py-1 text-white text-xs"
+                            >
+                                <option value={60}>60s (1 minute - Recommended)</option>
+                                <option value={90}>90s (1.5 minutes - Extra Safe)</option>
+                                <option value={120}>120s (2 minutes - Ultra Safe)</option>
+                            </select>
+                        </div>
+
+                        <div className="flex space-x-3">
+                            <button
+                                type="button"
+                                onClick={handleLaunchDm}
+                                disabled={launching || selectedIds.length === 0 || activeJob?.status === "running"}
+                                className="flex-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold rounded-xl py-3 text-sm flex items-center justify-center space-x-2 transition-all"
+                            >
+                                <Send className="w-4 h-4" />
+                                <span>
+                                    {launching
+                                        ? "Starting..."
+                                        : activeJob?.status === "running"
+                                        ? `Sending (${activeJob.processed}/${activeJob.total})...`
+                                        : `Send Personal DM (${selectedIds.length} Selected)`}
+                                </span>
+                            </button>
+                            {activeJob?.status === "running" && (
+                                <button
+                                    type="button"
+                                    onClick={handleStopDm}
+                                    className="px-4 py-3 rounded-xl bg-red-500/20 hover:bg-red-500/30 border border-red-500/30 text-red-300 font-bold text-xs"
+                                >
+                                    Stop
+                                </button>
+                            )}
+                        </div>
+
+                        {/* Live DM Job Progress */}
+                        {activeJob && (
+                            <div className="p-4 rounded-2xl bg-slate-900/70 border border-white/10 space-y-2 text-xs">
+                                <div className="flex justify-between items-center">
+                                    <span className="font-bold text-white uppercase">Status: {activeJob.status}</span>
+                                    <span className="text-slate-400">
+                                        {activeJob.processed} / {activeJob.total} sent
+                                    </span>
+                                </div>
+                                <div className="flex space-x-4 text-[11px]">
+                                    <span className="text-emerald-400">Success: <strong>{activeJob.success_count}</strong></span>
+                                    <span className="text-red-400">Failed: <strong>{activeJob.failed_count}</strong></span>
+                                    <span className="text-amber-400">Blocked: <strong>{activeJob.blocked_count}</strong></span>
+                                </div>
+                                {activeJob.logs?.length > 0 && (
+                                    <div className="max-h-36 overflow-y-auto space-y-1 pt-2 border-t border-white/5">
+                                        {activeJob.logs.slice().reverse().map((l: any, idx: number) => (
+                                            <div key={idx} className="flex justify-between text-[11px]">
+                                                <span className="text-slate-300 truncate">{l.name}</span>
+                                                <span className={
+                                                    l.status === "success"
+                                                        ? "text-emerald-400"
+                                                        : l.status === "blocked"
+                                                        ? "text-amber-400 font-bold"
+                                                        : "text-red-400"
+                                                }>
+                                                    {l.status}{l.error ? `: ${l.error}` : ""}
+                                                </span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
             )}
         </div>

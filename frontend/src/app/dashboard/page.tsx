@@ -55,7 +55,7 @@ import FadeIn from "@/components/FadeIn";
 import React, { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://telepro-back-u4na.onrender.com/api/v1";
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || "https://telegram-scout-xn5u.onrender.com/api/v1";
 
 interface TelegramUser {
     id?: number;
@@ -3568,7 +3568,7 @@ function IPTVScoutView() {
 
     useEffect(() => {
         let mounted = true;
-        fetch("https://telepro-back-u4na.onrender.com/version")
+        fetch("https://telegram-scout-xn5u.onrender.com/version")
             .then((r) => r.json())
             .then((d) => {
                 if (mounted && d?.version) {

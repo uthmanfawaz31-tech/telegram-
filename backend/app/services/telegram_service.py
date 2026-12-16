@@ -206,6 +206,16 @@ class TelegramService:
             logger.warning(f"get_entity({peer_id}) failed ({ge}), falling back to raw peer id")
             target_peer = raw_peer
 
+        # Auto-detect the language spoken in this group and translate broadcast content (preserving URLs)
+        try:
+            group_lang = await self.detect_group_language(target_peer)
+            if group_lang and group_lang != "en":
+                resolved_message = await asyncio.get_event_loop().run_in_executor(
+                    None, self.translate_text, resolved_message, group_lang
+                )
+        except Exception as lang_err:
+            logger.debug(f"Auto-translate skipped for {peer_id}: {lang_err}")
+
         # Human simulation: send typing or uploading media action if enabled
         if simulate_typing and typing_duration > 0:
             try:
@@ -320,6 +330,77 @@ class TelegramService:
                 return False, resolved_message, f"{type(e).__name__}: {e}"
 
         return False, resolved_message, "Failed to send after retries"
+
+    async def detect_group_language(self, target_peer: Any) -> str:
+        """
+        Sample recent messages in a group/channel to detect the primary language spoken.
+        Returns an ISO language code (e.g. 'en', 'es', 'fr', 'pt', 'ar') or 'en' on fallback.
+        """
+        try:
+            snippets = []
+            async for msg in self.client.iter_messages(target_peer, limit=8):
+                txt = (msg.message or "").strip()
+                if txt and len(txt) >= 8:
+                    snippets.append(txt[:100])
+                if len(snippets) >= 3:
+                    break
+
+            if not snippets:
+                return "en"
+
+            sample = " ".join(snippets)[:300]
+
+            def _detect():
+                import urllib.parse
+                import urllib.request
+                import json
+                q = urllib.parse.quote(sample)
+                url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q={q}"
+                req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                with urllib.request.urlopen(req, timeout=4) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    if isinstance(data, list) and len(data) > 2 and isinstance(data[2], str):
+                        return data[2].lower()
+                return "en"
+
+            return await asyncio.get_event_loop().run_in_executor(None, _detect)
+        except Exception:
+            return "en"
+
+    @staticmethod
+    def translate_text(text: str, target_lang: str) -> str:
+        """
+        Translate broadcast text into target_lang while keeping all URLs (http/https) 100% intact.
+        """
+        if not text or not target_lang or target_lang == "en":
+            return text
+        try:
+            import urllib.parse
+            import urllib.request
+            import json
+
+            # Protect URLs from being modified by translation
+            urls = []
+            def _mask_url(match):
+                urls.append(match.group(0))
+                return f"__URL_{len(urls) - 1}__"
+
+            masked = re.sub(r'https?://[^\s]+', _mask_url, text)
+            q = urllib.parse.quote(masked)
+            url = f"https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl={urllib.parse.quote(target_lang)}&dt=t&q={q}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                if isinstance(data, list) and data[0]:
+                    translated = "".join(part[0] for part in data[0] if part and part[0])
+                    if translated.strip():
+                        for idx, orig_url in enumerate(urls):
+                            translated = translated.replace(f"__URL_{idx}__", orig_url)
+                            translated = translated.replace(f"__ URL_{idx} __", orig_url)
+                        return translated.strip()
+        except Exception as e:
+            logger.debug(f"Translation to '{target_lang}' failed, using original text: {e}")
+        return text
 
     @classmethod
     def parse_spintax(cls, text: str) -> str:
